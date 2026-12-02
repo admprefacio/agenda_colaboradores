@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escala Prefácio — Registrar alteração</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; background: #f4f4f4; margin: 0; padding: 16px; color: #222; }
+  .card { background: #fff; max-width: 520px; margin: 0 auto; border-radius: 10px; padding: 22px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  h1 { font-size: 19px; margin: 0 0 4px; }
+  .sub { font-size: 13px; color: #666; margin-bottom: 18px; }
+  label { display: block; font-size: 13px; font-weight: bold; margin: 14px 0 5px; }
+  input, select, textarea { width: 100%; padding: 10px; font-size: 15px; border: 1px solid #ccc; border-radius: 6px; font-family: inherit; }
+  textarea { resize: vertical; min-height: 60px; }
+  .linha { display: flex; gap: 10px; }
+  .linha > div { flex: 1; }
+  .auto { position: relative; }
+  .sug { position: absolute; left: 0; right: 0; top: 100%; background: #fff; border: 1px solid #ccc; border-top: none; border-radius: 0 0 6px 6px; max-height: 260px; overflow-y: auto; z-index: 10; display: none; }
+  .sug div { padding: 9px 10px; cursor: pointer; font-size: 14px; }
+  .sug div:hover, .sug div.ativo { background: #eef3ff; }
+  .sug small { color: #888; }
+  .ok { border-color: #2e9e5b !important; background: #f3fbf6; }
+  button { width: 100%; margin-top: 20px; padding: 12px; font-size: 15px; font-weight: bold; color: #fff; background: #1f4e8c; border: none; border-radius: 6px; cursor: pointer; }
+  button:disabled { background: #9aa9bf; cursor: default; }
+  .msg { margin-top: 14px; font-size: 14px; padding: 10px; border-radius: 6px; display: none; }
+  .msg.sucesso { display: block; background: #e7f6ec; color: #1d6b3c; }
+  .msg.erro { display: block; background: #fdeaea; color: #a12828; }
+  .lista { margin-top: 24px; display: none; }
+  .lista h2 { font-size: 15px; margin: 0 0 8px; }
+  .item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid #eee; font-size: 13px; }
+  .item button { width: auto; margin: 0; padding: 6px 10px; font-size: 12px; background: #fff; color: #a12828; border: 1px solid #a12828; }
+  .dica { font-size: 12px; color: #888; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Escala presencial</h1>
+  <div class="sub">Registre aqui qualquer mudança na sua rotina: home office, externo, médico, férias etc.</div>
+
+  <label for="nome">Seu nome</label>
+  <div class="auto">
+    <input id="nome" autocomplete="off" placeholder="Digite parte do nome ou sobrenome">
+    <div class="sug" id="sug"></div>
+  </div>
+
+  <div class="linha">
+    <div>
+      <label for="inicio">De</label>
+      <input type="date" id="inicio">
+    </div>
+    <div>
+      <label for="fim">Até</label>
+      <input type="date" id="fim">
+    </div>
+  </div>
+  <div class="dica">Para um único dia, deixe as duas datas iguais.</div>
+
+  <label for="tipo">O que muda</label>
+  <select id="tipo"></select>
+
+  <label for="horario">Horário (opcional)</label>
+  <input id="horario" placeholder="Ex.: início às 10h / das 14h às 16h">
+
+  <label for="obs">Observação (opcional)</label>
+  <textarea id="obs" placeholder="Ex.: reunião no cliente X"></textarea>
+
+  <button id="btn" disabled>Registrar</button>
+  <div class="msg" id="msg"></div>
+
+  <div class="lista" id="lista">
+    <h2>Seus lançamentos ativos</h2>
+    <div id="itens"></div>
+  </div>
+</div>
+
+<script>
+  let FUNCS = [];
+  let selecionado = null;
+  let idxAtivo = -1;
+
+  const $ = id => document.getElementById(id);
+  const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  const br = s => s.split('-').reverse().join('/');
+
+  // URL do App da Web (Apps Script > Implantar > Gerenciar implantações)
+  const API = 'https://script.google.com/macros/s/AKfycbx72YdtrmLV7RcL7ZP0I_66v0jlxuG6ex_70hrwK0n6OivGx37sIurhVO1Ss2bOzmNn/exec';
+
+  async function api(acao, dados) {
+    const r = await fetch(API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ acao: acao, dados: dados || {} })
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.erro);
+    return j.dados;
+  }
+
+  $('nome').disabled = true;
+  $('nome').placeholder = 'Carregando nomes...';
+  api('iniciar').then(d => {
+    FUNCS = d.nomes;
+    $('tipo').innerHTML = d.tipos.map(t => '<option>' + t + '</option>').join('');
+    $('inicio').value = d.hoje; $('inicio').min = d.hoje;
+    $('fim').value = d.hoje;    $('fim').min = d.hoje;
+    $('nome').disabled = false;
+    $('nome').placeholder = 'Digite parte do nome ou sobrenome';
+  }).catch(erro);
+
+  // ----- Autocompletar -----
+  $('nome').addEventListener('input', () => {
+    selecionado = null;
+    $('nome').classList.remove('ok');
+    $('lista').style.display = 'none';
+    atualizarBotao();
+    const q = norm($('nome').value);
+    if (q.length < 2) { $('sug').style.display = 'none'; return; }
+    const partes = q.split(/\s+/);
+    const achados = FUNCS.filter(f => partes.every(p => norm(f.nome).indexOf(p) >= 0)).slice(0, 10);
+    idxAtivo = -1;
+    $('sug').innerHTML = achados.length
+      ? achados.map((f, i) => '<div data-i="' + FUNCS.indexOf(f) + '">' + f.nome + (f.area ? ' <small>· ' + f.area + '</small>' : '') + '</div>').join('')
+      : '<div style="color:#888;cursor:default">Nenhum nome encontrado</div>';
+    $('sug').style.display = 'block';
+  });
+
+  $('sug').addEventListener('mousedown', ev => {
+    const el = ev.target.closest('[data-i]');
+    if (el) escolher(FUNCS[Number(el.dataset.i)]);
+  });
+
+  $('nome').addEventListener('keydown', ev => {
+    const itens = [...$('sug').querySelectorAll('[data-i]')];
+    if (!itens.length || $('sug').style.display === 'none') return;
+    if (ev.key === 'ArrowDown') { idxAtivo = Math.min(idxAtivo + 1, itens.length - 1); ev.preventDefault(); }
+    else if (ev.key === 'ArrowUp') { idxAtivo = Math.max(idxAtivo - 1, 0); ev.preventDefault(); }
+    else if (ev.key === 'Enter' && idxAtivo >= 0) { escolher(FUNCS[Number(itens[idxAtivo].dataset.i)]); ev.preventDefault(); return; }
+    itens.forEach((el, i) => el.classList.toggle('ativo', i === idxAtivo));
+  });
+
+  $('nome').addEventListener('blur', () => setTimeout(() => $('sug').style.display = 'none', 150));
+
+  function escolher(f) {
+    selecionado = f;
+    $('nome').value = f.nome;
+    $('nome').classList.add('ok');
+    $('sug').style.display = 'none';
+    atualizarBotao();
+    carregarLista();
+  }
+
+  // ----- Datas -----
+  $('inicio').addEventListener('change', () => {
+    if (!$('fim').value || $('fim').value < $('inicio').value) $('fim').value = $('inicio').value;
+    $('fim').min = $('inicio').value;
+  });
+
+  function atualizarBotao() { $('btn').disabled = !selecionado; }
+
+  // ----- Envio -----
+  $('btn').addEventListener('click', () => {
+    if (!selecionado) return;
+    $('btn').disabled = true; $('btn').textContent = 'Registrando...';
+    api('salvar', {
+        nome: selecionado.nome, inicio: $('inicio').value, fim: $('fim').value,
+        tipo: $('tipo').value, horario: $('horario').value, obs: $('obs').value
+      })
+      .then(lista => {
+        mostrar('Registrado. Obrigado!', 'sucesso');
+        $('horario').value = ''; $('obs').value = '';
+        renderLista(lista);
+      })
+      .catch(erro)
+      .finally(() => { $('btn').textContent = 'Registrar'; atualizarBotao(); });
+  });
+
+  // ----- Lista e exclusão -----
+  function carregarLista() {
+    api('listar', { nome: selecionado.nome }).then(renderLista).catch(erro);
+  }
+
+  function renderLista(lista) {
+    if (!lista || !lista.length) { $('lista').style.display = 'none'; return; }
+    $('itens').innerHTML = lista.map(e => {
+      const periodo = e.inicio === e.fim ? br(e.inicio) : br(e.inicio) + ' a ' + br(e.fim);
+      const det = [e.tipo, e.horario, e.obs].filter(x => x).map(esc).join(' · ');
+      return '<div class="item"><div><b>' + periodo + '</b><br>' + det + '</div>' +
+             '<button data-id="' + esc(e.id) + '">Excluir</button></div>';
+    }).join('');
+    $('lista').style.display = 'block';
+  }
+
+  $('itens').addEventListener('click', ev => {
+    const id = ev.target.dataset && ev.target.dataset.id;
+    if (!id || !selecionado) return;
+    ev.target.disabled = true; ev.target.textContent = '...';
+    api('excluir', { id: id, nome: selecionado.nome })
+      .then(l => { renderLista(l); mostrar('Lançamento excluído.', 'sucesso'); })
+      .catch(erro);
+  });
+
+  function esc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function mostrar(t, cls) { const m = $('msg'); m.textContent = t; m.className = 'msg ' + cls; }
+  function erro(e) { mostrar(e && e.message ? e.message : String(e), 'erro'); }
+</script>
+</body>
+</html>
